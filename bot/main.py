@@ -85,10 +85,15 @@ async def proxy_media(request: web.Request) -> web.StreamResponse:
 
     http_client: aiohttp.ClientSession = request.app["http_client"]
     upstream_method = "HEAD" if request.method == "HEAD" else "GET"
+    outbound_proxy = os.getenv("OUTBOUND_PROXY_URL", "").strip() or None
 
     try:
         async with http_client.request(
-            upstream_method, target_url, headers=upstream_headers, allow_redirects=True
+            upstream_method,
+            target_url,
+            headers=upstream_headers,
+            allow_redirects=True,
+            proxy=outbound_proxy,
         ) as upstream:
             if upstream.status >= 400:
                 err_body = await upstream.text(errors="replace")
