@@ -1,23 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
-
-export const runtime = 'edge'
+import { getStreamProxyUrl } from '@/lib/proxy'
 
 /**
- * Legacy proxy route: zero-proxy 302 redirect.
- * Video bytes and third-party APIs are NEVER fetched or proxied through Cloudflare.
+ * Redirects proxy requests directly to the Render media relay,
+ * avoiding Cloudflare CDN IP blocks (HTTP 427/429) on MovieBox hosts.
  */
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams
   const url = searchParams.get('url')
-  
+  const filename = searchParams.get('filename') || undefined
+  const download = searchParams.get('dl') === '1'
+
   if (!url || url === 'undefined' || url === 'null') {
-    return new NextResponse('Gone or Missing URL', { status: 410 })
+    return new NextResponse('Missing URL', { status: 400 })
   }
 
-  try {
-    return NextResponse.redirect(url, 302)
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unknown error'
-    return new NextResponse(`Redirect failed: ${message}`, { status: 500 })
-  }
+  const target = getStreamProxyUrl(url, { filename, download })
+  return NextResponse.redirect(target, 302)
 }

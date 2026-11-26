@@ -1,6 +1,8 @@
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getRedisClient } from '@/lib/redis'
+import { getStreamProxyUrl } from '@/lib/proxy'
 import { Metadata } from 'next'
+import PlayerPageClient from './PlayerPageClient'
 
 interface MediaRow {
   id: string
@@ -185,25 +187,21 @@ export default async function LinkPage({
     return <ExpiredPage title={row.title} type={row.type} season={row.season} episode={row.episode} />
   }
 
-  // Use raw CDN URL resolved by the bot and stored in Redis
-  const targetUrl = row.cdn_url
-
-  if (!targetUrl) {
+  const finalUrl = row.cdn_url
+  if (!finalUrl) {
     notFound()
   }
 
-  /**
-   * DIRECT CDN DELIVERY (Cloudflare Zero-Proxying):
-   * Issue a 307/302 redirect directly to the raw CDN URL resolved by the bot.
-   * Cloudflare Workers / Pages Functions will never fetch, stream, or proxy video bytes.
-   *
-   * Testing instructions:
-   * 1. After deployment, open a short link in a browser (e.g. skdl.samkiel.dev/[id]).
-   * 2. Confirm it immediately redirects to the CDN URL and native video playback begins.
-   * 3. Check Browser DevTools Network tab:
-   *    - The initial GET /[id] returns HTTP 307 (or 302) with Location: <raw_cdn_url>.
-   *    - The subsequent video byte range requests go directly to the external CDN domain, NOT through Cloudflare.
-   * 4. If the CDN blocks direct requests (e.g. 403 Forbidden without Referer), note the exact error so we can fall back to rate-limited proxy or hybrid Render proxy.
-   */
-  redirect(targetUrl)
+  const fallbackPoster = 'https://images.unsplash.com/photo-1574267432553-4b4628081c31?q=80&w=1000&auto=format&fit=crop'
+  const finalPoster = row.poster_url || fallbackPoster
+  const proxyUrl = getStreamProxyUrl(finalUrl)
+
+  const rowForClient = {
+    ...row,
+    cdn_url: finalUrl,
+    poster_url: finalPoster,
+    size: Number(row.size) || 0,
+  }
+
+  return <PlayerPageClient row={rowForClient as any} proxyUrl={proxyUrl} />
 }

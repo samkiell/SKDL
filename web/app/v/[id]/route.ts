@@ -17,8 +17,7 @@ interface MediaRow {
 
 /**
  * Short video link route handler (/v/[id]).
- * Issues an HTTP 302 redirect directly to the raw CDN URL resolved by the bot.
- * Cloudflare Workers / Pages Functions will never fetch, stream, or proxy video bytes.
+ * Redirects to the same-origin streaming proxy so required Referer/Origin headers are sent.
  */
 export async function GET(
   request: NextRequest,
@@ -46,8 +45,8 @@ export async function GET(
       return new NextResponse('Video URL unavailable', { status: 404 })
     }
 
-    // 302 Redirect directly to the raw CDN URL
-    return NextResponse.redirect(targetUrl, 302)
+    const proxyTarget = new URL(`/api/proxy?url=${encodeURIComponent(targetUrl)}`, request.url)
+    return NextResponse.redirect(proxyTarget, 302)
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unknown error'
     return new NextResponse(`Redirect failed: ${message}`, { status: 500 })

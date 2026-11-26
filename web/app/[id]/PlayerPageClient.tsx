@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import PlayerClient from './PlayerClient'
 import AdBanner from '../components/AdBanner'
+import { getStreamProxyUrl } from '@/lib/proxy'
 import { Share2, Check } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 
@@ -56,11 +57,6 @@ export default function PlayerPageClient({ row, proxyUrl }: { row: MediaRow; pro
 
   const handleDownloadMp4 = () => {
     const url = `/download/${row.id}?type=mp4&title=${encodeURIComponent(row.title)}&poster=${encodeURIComponent(posterUrl || '')}&url=${encodeURIComponent(row.cdn_url || '')}&imdb_id=${encodeURIComponent(row.imdb_id || '')}`
-    window.location.href = url
-  }
-
-  const handleDownloadMkv = () => {
-    const url = `/download/${row.id}?type=mkv&title=${encodeURIComponent(row.title)}&poster=${encodeURIComponent(posterUrl || '')}&url=${encodeURIComponent(row.cdn_url || '')}&imdb_id=${encodeURIComponent(row.imdb_id || '')}&subject_id=${encodeURIComponent(row.subject_id || '')}`
     window.location.href = url
   }
 
@@ -148,25 +144,16 @@ export default function PlayerPageClient({ row, proxyUrl }: { row: MediaRow; pro
               <div className="w-full max-w-2xl flex flex-col sm:flex-row gap-3 md:gap-4">
                   <button
                       onClick={handleDownloadMp4}
-                      className="flex-1 flex justify-center items-center bg-[#121212] border border-white/10 text-white text-xs md:text-sm font-black px-8 py-5 rounded-lg hover:bg-zinc-800 transition-all uppercase tracking-[0.2em] font-mono"
-                  >
-                      DOWNLOAD MP4
-                  </button>
-
-                  <button
-                      onClick={handleDownloadMkv}
                       className="flex-1 flex justify-center items-center bg-white text-black text-xs md:text-sm font-black px-8 py-5 rounded-lg hover:bg-zinc-100 transition-all uppercase tracking-[0.2em] font-mono"
                   >
-                      DOWNLOAD MKV + SUBS
+                      DOWNLOAD MP4
                   </button>
               </div>
 
               {subtitleUrl && (
                   <div className="text-center pt-2">
                       <a 
-                          href={subtitleUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          href={getStreamProxyUrl(subtitleUrl, { filename: `${brandedFilename}.srt`, download: true })}
                           className="text-[10px] font-mono text-zinc-500 hover:text-white transition-colors underline underline-offset-8 decoration-zinc-800 uppercase tracking-widest"
                       >
                           ↓ Download Subtitles (.srt)

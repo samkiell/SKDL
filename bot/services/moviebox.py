@@ -49,6 +49,7 @@ import re
 from moviebox_api.v1 import (
     Search,
     Session,
+    TVSeriesDetails,
     DownloadableMovieFilesDetail,
     DownloadableTVSeriesFilesDetail,
     resolve_media_file_to_be_downloaded,
@@ -62,6 +63,16 @@ logger = logging.getLogger(__name__)
 # Override moviebox host if configured
 import os
 os.environ["MOVIEBOX_API_HOST_V2"] = settings.MOVIEBOX_API_HOST_V2
+
+_shared_session: Session | None = None
+
+
+def get_session() -> Session:
+    """Return a shared Session instance to reuse connections and cookies."""
+    global _shared_session
+    if _shared_session is None:
+        _shared_session = Session(timeout=25.0)
+    return _shared_session
 
 
 def _normalize_quality(quality: str) -> str:
@@ -150,7 +161,7 @@ async def get_movie(title: str, quality: str = "1080p") -> dict:
     Raises:
         RuntimeError on search or resolution failure.
     """
-    session = Session()
+    session = get_session()
 
     try:
         # Step 1: Search
@@ -195,7 +206,7 @@ async def get_movie(title: str, quality: str = "1080p") -> dict:
 
 
 async def get_available_qualities(title: str, is_series: bool, season: int | None = None, episode: int | None = None) -> dict:
-    session = Session()
+    session = get_session()
     try:
         # Guard: if se and ep are both 0, treat it as a movie
         is_actually_series = is_series and not (season == 0 and episode == 0)
@@ -243,7 +254,7 @@ async def get_episode(
     Raises:
         RuntimeError on search or resolution failure.
     """
-    session = session or Session()
+    session = session or get_session()
 
     try:
         # Guard: if se and ep are both 0, treat it as a movie
@@ -298,33 +309,51 @@ async def get_episode(
         ) from exc
 
 
-async def get_season_episodes(title: str, season: int, quality: str = "1080p") -> list[dict]:
+async def get_season_episodes(title: str, season: int, quality: str = "1080p", target=None, session: Session | None = None) -> list[dict]:
     """
-    EXPERIMENTAL: Fetch all available episodes for a given season.
-    Polls episodes 1-25 concurrently and returns a list of results.
-    One search is performed at the start to resolve the series target.
+    Fetch available episodes for a given season.
+    Determines actual episode count via TVSeriesDetails to avoid redundant queries.
     """
     import asyncio
-    session = Session()
+    session = session or get_session()
     
-    # One search to find the show
-    search = Search(session, query=title, subject_type=SubjectType.TV_SERIES, per_page=10)
-    results = await search.get_content_model()
-    target = _pick_best(results.items, title)
-    if target is None:
-        return []
-    
+    # Resolve show target if not passed
+    if not target:
+        search = Search(session, query=title, subject_type=SubjectType.TV_SERIES, per_page=10)
+        results = await search.get_content_model()
+        target = _pick_best(results.items, title)
+        if target is None:
+            return []
+
+    episodes_to_fetch = []
+    try:
+        detail = TVSeriesDetails(target, session)
+        content = await detail.get_content()
+        seasons_raw = content.get("resData", {}).get("resource", {}).get("seasons", [])
+        for se in seasons_raw:
+            if se.get("se") == season:
+                max_ep = se.get("maxEp", 0)
+                all_ep_str = (se.get("allEp") or "").strip()
+                if all_ep_str:
+                    episodes_to_fetch = [int(e) for e in all_ep_str.split(",") if e.strip().isdigit()]
+                elif max_ep > 0:
+                    episodes_to_fetch = list(range(1, max_ep + 1))
+                break
+    except Exception as exc:
+        logger.warning("Could not extract TVSeriesDetails for episode list on '%s': %s", title, exc)
+
+    if not episodes_to_fetch:
+        episodes_to_fetch = list(range(1, 26))
+
     async def _fetch_safe(ep_num: int):
         try:
             return await get_episode(title, season, ep_num, quality, target=target, session=session)
         except Exception:
             return None
 
-    # Poll up to 25 episodes concurrently
-    tasks = [_fetch_safe(i) for i in range(1, 26)]
+    tasks = [_fetch_safe(i) for i in episodes_to_fetch]
     results_list = await asyncio.gather(*tasks)
     
-    # Filter out None and return ordered list
     valid_episodes = [r for r in results_list if r]
     return sorted(valid_episodes, key=lambda x: x["episode"])
 
@@ -334,7 +363,7 @@ async def get_subtitles(subject_id: str, is_series: bool, season: int = 0, episo
     Extract English subtitles from MovieBox SDK.
     Returns { subtitle_url: str, file_name: str } or None.
     """
-    session = Session()
+    session = get_session()
     try:
         from types import SimpleNamespace
         dummy_item = SimpleNamespace(subjectId=subject_id, detailPath="")
@@ -363,8 +392,8 @@ async def get_subtitles(subject_id: str, is_series: bool, season: int = 0, episo
     return None
 
 async def get_media_info(title: str, is_series: bool) -> dict:
-    """Fetch basic metadata (poster, year, genre, description) for a given title."""
-    session = Session()
+    """Fetch basic metadata (poster, year, genre, description, seasons) for a given title."""
+    session = get_session()
     try:
         from moviebox_api.v1.constants import SubjectType
         subject_type = SubjectType.TV_SERIES if is_series else SubjectType.MOVIES
@@ -374,14 +403,56 @@ async def get_media_info(title: str, is_series: bool) -> dict:
         if target is None:
             suggestions = get_close_suggestions(results.items, title)
             return {"title": title, "year": "Unknown", "suggestions": suggestions}
-        # Return dict with common metadata
+
+        seasons_info = []
+        description = getattr(target, "description", "")
+        poster_url = str(target.cover.url) if hasattr(target, "cover") else None
+        genre = getattr(target, "tags", "")
+
+        if is_series:
+            try:
+                detail = TVSeriesDetails(target, session)
+                content = await detail.get_content()
+                res_data = content.get("resData", {})
+                seasons_raw = res_data.get("resource", {}).get("seasons", [])
+                for se in seasons_raw:
+                    se_num = se.get("se")
+                    if se_num is None:
+                        continue
+                    max_ep = se.get("maxEp", 0)
+                    all_ep_str = (se.get("allEp") or "").strip()
+                    if all_ep_str:
+                        ep_list = [int(e) for e in all_ep_str.split(",") if e.strip().isdigit()]
+                    elif max_ep > 0:
+                        ep_list = list(range(1, max_ep + 1))
+                    else:
+                        ep_list = []
+                    seasons_info.append({
+                        "season": se_num,
+                        "max_ep": max_ep,
+                        "episodes": ep_list
+                    })
+
+                subject = res_data.get("subject", {})
+                if subject:
+                    if subject.get("description"):
+                        description = subject["description"]
+                    if isinstance(subject.get("cover"), dict) and subject["cover"].get("url"):
+                        poster_url = str(subject["cover"]["url"])
+                    subj_genre = subject.get("genre")
+                    if subj_genre:
+                        genre = ", ".join(subj_genre) if isinstance(subj_genre, list) else str(subj_genre)
+            except Exception as e:
+                logger.warning("Failed to extract TVSeriesDetails in get_media_info for '%s': %s", title, e)
+
         return {
             "title": target.title,
             "year": target.releaseDate.year,
-            "poster_url": str(target.cover.url) if hasattr(target, "cover") else None,
-            "description": getattr(target, "description", ""),
-            "genre": getattr(target, "tags", ""), # MovieBox often calls genres tags
-            "subject_id": target.subjectId
+            "poster_url": poster_url,
+            "description": description,
+            "genre": genre,
+            "subject_id": target.subjectId,
+            "seasons": seasons_info,
         }
     except Exception as exc:
         logger.error("Failed to fetch media info for %s: %s", title, exc)

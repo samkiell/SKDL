@@ -13,9 +13,15 @@ load_dotenv()
 
 def _public_base_url(name: str) -> str:
     """Return the configured public URL, migrating legacy SKDL domains."""
-    default_url = "https://skdl-bot.samuelezekiel488.workers.dev"
+    default_url = "https://skdl.samkiel.dev"
     value = os.getenv(name, default_url).rstrip("/")
-    for legacy in ("https://skdlm.vercel.app", "http://skdlm.vercel.app", "https://movies.samkiel.dev", "http://movies.samkiel.dev"):
+    for legacy in (
+        "https://skdlm.vercel.app",
+        "http://skdlm.vercel.app",
+        "https://movies.samkiel.dev",
+        "http://movies.samkiel.dev",
+        "https://skdl-bot.samuelezekiel488.workers.dev",
+    ):
         if value == legacy or value.startswith(f"{legacy}/"):
             return value.replace(legacy, default_url, 1)
     return value

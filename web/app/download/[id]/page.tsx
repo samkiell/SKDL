@@ -2,6 +2,7 @@
 
 import { useState, useEffect, use, useRef, useMemo } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
+import { getStreamProxyUrl } from '@/lib/proxy'
 import AdBanner from '../../components/AdBanner'
 import Link from 'next/link'
 import { ArrowLeft, Clock, ShieldCheck, Download, AlertCircle, Loader2 } from 'lucide-react'
@@ -85,6 +86,9 @@ export default function DownloadPage({ params }: { params: Promise<{ id: string 
 
 
       if (data.type === 'srt' || type === 'srt') {
+         const downloadName = `${brandedFilename}.srt`
+         const proxyUrl = getStreamProxyUrl(finalUrl, { filename: downloadName, download: true })
+
          // Track SRT Download
          fetch('/api/track/download', {
            method: 'POST',
@@ -98,66 +102,21 @@ export default function DownloadPage({ params }: { params: Promise<{ id: string 
            keepalive: true
          }).catch(() => {})
 
-         window.location.href = finalUrl
+         window.location.href = proxyUrl
          setLoading(false)
          return
       }
 
       if (type === 'mkv') {
-        setIsMuxing(true)
-        try {
-            let subtitleUrl = ''
-            try {
-              const subParams = new URLSearchParams()
-              const subjectId = data?.subject_id || searchParams.get('subject_id')
-              if (subjectId) subParams.set('subject_id', subjectId)
-              if (data?.type) subParams.set('type', data.type)
-              if (data?.season) subParams.set('season', String(data.season))
-              if (data?.episode) subParams.set('episode', String(data.episode))
-              if (finalImdb) subParams.set('imdb_id', finalImdb)
-              subParams.set('query', displayFilename)
-
-              const subRes = await fetch(`/api/subtitles?${subParams.toString()}`)
-              if (subRes.ok) {
-                const subData = await subRes.json()
-                if (subData.found && subData.subtitleUrl) {
-                  subtitleUrl = subData.subtitleUrl
-                }
-              }
-            } catch (subErr) {
-              console.warn('Subtitle resolution skipped for mux:', subErr)
-            }
-            
-            fetch('/api/track/download', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                media_id: id,
-                title: finalTitle,
-                media_type: data.type || 'series',
-                format: 'mkv'
-              }),
-              keepalive: true
-            }).catch(() => {})
-
-            if (subtitleUrl) {
-              const muxUrl = `/api/mux?videoUrl=${encodeURIComponent(finalUrl)}&subtitleUrl=${encodeURIComponent(subtitleUrl)}&filename=${encodeURIComponent(brandedFilename)}`
-              window.location.href = muxUrl
-            } else {
-              // Direct stream download from raw CDN URL
-              window.location.href = finalUrl
-            }
-        } catch (err) {
-            console.error('MKV preparation failed, falling back to direct stream:', err)
-            window.location.href = finalUrl
-        } finally {
-            setTimeout(() => {
-                setIsMuxing(false)
-                setLoading(false)
-            }, 5000)
-        }
+        const downloadName = `${brandedFilename}.mp4`
+        const proxyUrl = getStreamProxyUrl(finalUrl, { filename: downloadName, download: true })
+        window.location.href = proxyUrl
+        setLoading(false)
         return
       }
+
+      const downloadName = `${brandedFilename}.mp4`
+      const proxyUrl = getStreamProxyUrl(finalUrl, { filename: downloadName, download: true })
 
       // Track Download Event (Fire & Forget)
       fetch('/api/track/download', {
@@ -172,8 +131,7 @@ export default function DownloadPage({ params }: { params: Promise<{ id: string 
         keepalive: true
       }).catch(() => {})
 
-      // Direct delivery from raw CDN URL
-      window.location.href = finalUrl
+      window.location.href = proxyUrl
       setLoading(false)
     } catch (err: any) {
       console.error('Download fetch error:', err)

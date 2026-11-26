@@ -43,7 +43,7 @@ class Session:
         self,
         headers: HeaderTypes | None = DOWNLOAD_REQUEST_HEADERS,
         cookies: CookieTypes | None = request_cookies,
-        timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+        timeout: TimeoutTypes = 25.0,
         proxy: ProxyTypes | None = None,
         **httpx_kwargs,
     ):

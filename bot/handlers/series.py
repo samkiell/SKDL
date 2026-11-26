@@ -173,21 +173,34 @@ async def cmd_series(message: Message, state: FSMContext) -> None:
         await message.answer("🍿 Which series are we watching? (e.g. `/series Fleabag`)", parse_mode="Markdown")
         return
 
-    await state.update_data(title=title)
+    from services.moviebox import get_media_info
+    info = await get_media_info(title, is_series=True)
+    seasons_info = info.get("seasons", [])
+    resolved_title = info.get("title", title)
+
+    await state.update_data(title=resolved_title, seasons_info=seasons_info)
     await state.set_state(SeriesStates.waiting_for_season)
     
-    # Simple reply keyboard for seasons
-    kb = ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="1"), KeyboardButton(text="2"), KeyboardButton(text="3")],
-            [KeyboardButton(text="4"), KeyboardButton(text="5"), KeyboardButton(text="6")]
-        ],
-        resize_keyboard=True,
-        one_time_keyboard=True
-    )
+    if seasons_info:
+        keyboard = []
+        current_row = []
+        for s in seasons_info:
+            current_row.append(KeyboardButton(text=str(s["season"])))
+            if len(current_row) == 3:
+                keyboard.append(current_row)
+                current_row = []
+        if current_row:
+            keyboard.append(current_row)
+        kb = ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True, one_time_keyboard=True)
+    else:
+        kb = ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text="1"), KeyboardButton(text="2"), KeyboardButton(text="3")]],
+            resize_keyboard=True,
+            one_time_keyboard=True
+        )
     
     await message.answer(
-        f"🎬 **{title}**! Love it.\nWhich season are we aiming for? (Type a number)",
+        f"🎬 **{resolved_title}**! Love it.\nWhich season are we aiming for? (Tap below)",
         reply_markup=kb,
         parse_mode="Markdown"
     )
@@ -200,15 +213,31 @@ async def handle_season(message: Message, state: FSMContext):
         await state.update_data(season=season)
         await state.set_state(SeriesStates.waiting_for_episode)
         
-        # Simple reply keyboard for common episodes
-        kb = ReplyKeyboardMarkup(
-            keyboard=[
-                [KeyboardButton(text="1"), KeyboardButton(text="2"), KeyboardButton(text="3")],
-                [KeyboardButton(text="4"), KeyboardButton(text="5"), KeyboardButton(text="6")]
-            ],
-            resize_keyboard=True,
-            one_time_keyboard=True
-        )
+        data = await state.get_data()
+        seasons_info = data.get("seasons_info", [])
+        selected = next((s for s in seasons_info if s.get("season") == season), None)
+        episodes = selected.get("episodes", []) if selected else []
+
+        if episodes:
+            keyboard = []
+            current_row = []
+            for ep in episodes:
+                current_row.append(KeyboardButton(text=str(ep)))
+                if len(current_row) == 4:
+                    keyboard.append(current_row)
+                    current_row = []
+            if current_row:
+                keyboard.append(current_row)
+            kb = ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True, one_time_keyboard=True)
+        else:
+            kb = ReplyKeyboardMarkup(
+                keyboard=[
+                    [KeyboardButton(text="1"), KeyboardButton(text="2"), KeyboardButton(text="3")],
+                    [KeyboardButton(text="4"), KeyboardButton(text="5"), KeyboardButton(text="6")]
+                ],
+                resize_keyboard=True,
+                one_time_keyboard=True
+            )
 
         await message.answer(
             f"⚡️ Nice. Season {season} it is!\nAnd which episode are we diving into?",

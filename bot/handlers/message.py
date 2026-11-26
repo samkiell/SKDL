@@ -219,7 +219,12 @@ async def _handle_download_series(message: Message, intent: dict, user_id: int, 
 
     if season is None or episode is None:
         # Fetch show info to make it dynamic
-        info = await get_media_info(title, is_series=True)
+        info = intent.get("_media_info")
+        if not info:
+            info = await get_media_info(title, is_series=True)
+            if info.get("subject_id"):
+                intent["_media_info"] = info
+
         if not info.get("subject_id"):
             suggestions = info.get("suggestions", [])
             if suggestions:
@@ -233,12 +238,19 @@ async def _handle_download_series(message: Message, intent: dict, user_id: int, 
             clear_pending_request(user_id)
             return
         builder = InlineKeyboardBuilder()
+        seasons_info = info.get("seasons", [])
 
         if season is not None and episode is None:
-            # Dynamic episode probing
-            episodes = await get_season_episodes(title, season, "360p")
-            for ep in episodes[:24]:
-                builder.button(text=f"Ep {ep['episode']}", callback_data=f"ep:{ep['episode']}")
+            # Dynamic episode selection from actual season metadata
+            selected_season = next((s for s in seasons_info if s.get("season") == season), None)
+            episodes = selected_season.get("episodes", []) if selected_season else []
+
+            if not episodes:
+                probe_res = await get_season_episodes(title, season, "360p")
+                episodes = [ep["episode"] for ep in probe_res]
+
+            for ep_num in episodes:
+                builder.button(text=f"Ep {ep_num}", callback_data=f"ep:{ep_num}")
             
             if episodes:
                 builder.button(text="📂 Whole Season", callback_data="ep:bulk")
@@ -248,10 +260,16 @@ async def _handle_download_series(message: Message, intent: dict, user_id: int, 
             
             builder.adjust(4)
         else:
-            # Season selection
-            for i in range(1, 10): # Most shows have < 10 seasons
-                builder.button(text=f"Season {i}", callback_data=f"se:{i}")
-            builder.adjust(3)
+            # Season selection: show ONLY actual seasons that exist!
+            if seasons_info:
+                for s in seasons_info:
+                    se_num = s["season"]
+                    builder.button(text=f"Season {se_num}", callback_data=f"se:{se_num}")
+                builder.adjust(3 if len(seasons_info) > 4 else len(seasons_info))
+            else:
+                for i in range(1, 4):
+                    builder.button(text=f"Season {i}", callback_data=f"se:{i}")
+                builder.adjust(3)
             prompt = "Which season are we aiming for?"
 
         caption = (
