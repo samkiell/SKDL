@@ -5,7 +5,7 @@
  */
 export function getStreamProxyBaseUrl(): string {
   return (
-    process.env.NEXT_PUBLIC_STREAM_PROXY_URL || 'https://skdl-t3ij.onrender.com'
+    process.env.NEXT_PUBLIC_STREAM_PROXY_URL || 'https://skdl.onrender.com'
   ).replace(/\/+$/, '')
 }
 
